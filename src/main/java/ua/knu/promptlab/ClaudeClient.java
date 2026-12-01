@@ -270,6 +270,99 @@ public final class ClaudeClient implements LlmClient {
         }
     }
 
+    // ------------------------------------------------------------------ лабораторна 5: виклик функцій
+
+    @Override
+    public boolean supportsTools() {
+        return true;
+    }
+
+    /**
+     * Тіло Messages API з інструментами (platform.claude.com/docs/en/agents-and-tools/tool-use, звірено 24.11.2026):
+     * {@code tools: [{name, description, input_schema}]}, історія — messages (assistant-повідомлення з усіма блоками як є).
+     * Рівень міркування — як у askJson (див. {@link Mechanism}): 5.x — thinking adaptive + output_config.effort; 4.x — budget_tokens.
+     * max_tokens = maxTokens + запас на міркування. temperature не надсилається.
+     */
+    @Override
+    public ObjectNode buildToolRequest(String system, ArrayNode history, java.util.List<ToolSpec> tools, int maxTokens, CallOptions options) {
+        CallOptions.Effort effort = options.effort();
+        ObjectNode body = JSON.createObjectNode();
+        body.put("model", config.model());
+        body.put("max_tokens", maxTokens + thinkingReserve(effort));
+        if (system != null && !system.isBlank()) body.put("system", system);
+        body.set("messages", history.deepCopy());
+        ArrayNode ts = body.putArray("tools");
+        for (ToolSpec t : tools) {
+            ObjectNode o = ts.addObject();
+            o.put("name", t.name()).put("description", t.description());
+            JsonNode schema = t.parameters();
+            if (schema == null || !schema.isObject()) {
+                ObjectNode empty = JSON.createObjectNode();
+                empty.put("type", "object");
+                empty.putObject("properties");
+                schema = empty;
+            }
+            o.set("input_schema", schema);
+        }
+        if (effort != CallOptions.Effort.DEFAULT) {
+            if (mechanism == Mechanism.EFFORT) {
+                body.putObject("thinking").put("type", effort == CallOptions.Effort.MINIMAL ? "between_tools" : "adaptive");
+                body.putObject("output_config").put("effort", effort == CallOptions.Effort.MINIMAL ? "low" : effort.apiName());
+            } else if (effort.thinks()) {
+                body.putObject("thinking").put("type", "enabled").put("budget_tokens", thinkingBudget(effort));
+            }
+        }
+        return body;
+    }
+
+    @Override
+    public ToolTurn askWithTools(String system, ArrayNode history, java.util.List<ToolSpec> tools, int maxTokens, CallOptions options) {
+        long t0 = System.nanoTime();
+        boolean thinkingParam = options.effort() != CallOptions.Effort.DEFAULT;
+        JsonNode resp = post(null, thinkingParam, () -> buildToolRequest(system, history, tools, maxTokens, options));
+        return parseToolTurn(resp, (System.nanoTime() - t0) / 1_000_000);
+    }
+
+    /** Блоки tool_use (id, name, input) — виклики; modelMessage = {"role": "assistant", "content": усі блоки як є, включно з thinking}. */
+    @Override
+    public ToolTurn parseToolTurn(JsonNode raw, long latencyMs) {
+        LlmResponse r = parseMessage(raw, latencyMs);
+        ObjectNode msg = JSON.createObjectNode();
+        msg.put("role", "assistant");
+        msg.set("content", raw.path("content").isArray() ? raw.path("content") : JSON.createArrayNode());
+        java.util.List<ToolCall> calls = new java.util.ArrayList<>();
+        for (JsonNode b : raw.path("content")) {
+            if (!"tool_use".equals(b.path("type").asText())) continue;
+            JsonNode input = b.path("input").isObject() ? b.path("input") : JSON.createObjectNode();
+            calls.add(new ToolCall(b.path("id").asText(), b.path("name").asText(), input));
+        }
+        return new ToolTurn(r, msg, java.util.List.copyOf(calls));
+    }
+
+    @Override
+    public ObjectNode userMessage(String text) {
+        ObjectNode m = JSON.createObjectNode();
+        m.put("role", "user");
+        m.put("content", text);
+        return m;
+    }
+
+    /** Усі tool_result одного ходу — в ОДНОМУ повідомленні role user, кожен з tool_use_id свого виклику; content — JSON-рядок. */
+    @Override
+    public ObjectNode toolResultsMessage(java.util.List<ToolCall> calls, java.util.List<JsonNode> results) {
+        ObjectNode m = JSON.createObjectNode();
+        m.put("role", "user");
+        ArrayNode content = m.putArray("content");
+        for (int i = 0; i < calls.size(); i++) {
+            JsonNode res = results.get(i);
+            ObjectNode b = content.addObject();
+            b.put("type", "tool_result").put("tool_use_id", calls.get(i).id());
+            b.put("content", res == null ? "null" : res.toString());
+            if (res != null && res.has("error")) b.put("is_error", true);
+        }
+        return m;
+    }
+
     private static String clip(String s) {
         return s.length() <= 90 ? s : s.substring(0, 89) + "…";
     }

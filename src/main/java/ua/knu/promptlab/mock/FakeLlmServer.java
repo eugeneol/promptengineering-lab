@@ -127,6 +127,7 @@ public final class FakeLlmServer {
             instance.server.stop(0);
             instance = null;
         }
+        FakeAgent.reset();
     }
 
     public String baseUrl() {
@@ -147,6 +148,11 @@ public final class FakeLlmServer {
                 return;
             }
             JsonNode req = JSON.readTree(ex.getRequestBody());
+            if (!countOnly && req.has("tools")) { // лабораторна 5: виклик функцій (FakeAgent)
+                FakeAgent.Resp r = FakeAgent.claude(req);
+                send(ex, r.status(), r.body());
+                return;
+            }
             String model = req.path("model").asText("claude-sonnet-5-5");
             String system = req.path("system").asText("");
             String user = req.path("messages").path(0).path("content").asText("");
@@ -186,7 +192,8 @@ public final class FakeLlmServer {
                 }
             }
             JsonNode schema = req.path("output_config").path("format").path("schema");
-            Lab3Reply lab3 = structured && isLab3(schema)
+            Lab3Reply lab3 = structured && FakeAgent.isLab5(schema) ? FakeAgent.structured(user, schema, level)
+                    : structured && isLab3(schema)
                     ? lab3(model, "Claude", system, user, schema.path("properties").has("reasoning"), level, req.toString())
                     : structured && FakeLab4.isLab4(schema) ? lab4(user, schema, level) : null;
             String text = lab3 != null ? lab3.json() : structured ? structuredJson(schema, user) : reply(system, user, temperature);
@@ -262,6 +269,11 @@ public final class FakeLlmServer {
             }
             String model = path.substring("/v1beta/models/".length(), path.lastIndexOf(':'));
             JsonNode req = JSON.readTree(ex.getRequestBody());
+            if (generate && req.has("tools")) { // лабораторна 5: виклик функцій (FakeAgent)
+                FakeAgent.Resp r = FakeAgent.gemini(model, req);
+                send(ex, r.status(), r.body());
+                return;
+            }
             JsonNode inner = req.has("generateContentRequest") ? req.get("generateContentRequest") : req;
 
             String system = inner.path("systemInstruction").path("parts").path(0).path("text").asText("");
@@ -292,7 +304,8 @@ public final class FakeLlmServer {
             JsonNode tc = gen.path("thinkingConfig");
             // без thinkingConfig — як у Flash-Lite за замовчуванням: мінімальне міркування
             int level = tc.has("thinkingLevel") ? levelOf(tc.path("thinkingLevel").asText("")) : budgetLevel(tc.path("thinkingBudget").asInt(0));
-            Lab3Reply lab3 = structured && isLab3(schema)
+            Lab3Reply lab3 = structured && FakeAgent.isLab5(schema) ? FakeAgent.structured(user, schema, level)
+                    : structured && isLab3(schema)
                     ? lab3(model, "Gemini", system, user, schema.path("properties").has("reasoning"), level, model + req)
                     : structured && FakeLab4.isLab4(schema) ? lab4(user, schema, level) : null;
             String text = lab3 != null ? lab3.json() : structured ? structuredJson(schema, user) : reply(system, user, temperature);

@@ -345,6 +345,138 @@ public final class GeminiClient implements LlmClient {
         }
     }
 
+    // ------------------------------------------------------------------ лабораторна 5: виклик функцій
+
+    @Override
+    public boolean supportsTools() {
+        return true;
+    }
+
+    /**
+     * Тіло generateContent з інструментами (ai.google.dev/gemini-api/docs/function-calling, звірено 24.11.2026):
+     * <pre>
+     * {"systemInstruction": {"parts": [{"text": …}]},
+     *  "contents": [ …історія: role user / model… ],
+     *  "tools": [{"functionDeclarations": [{"name", "description", "parameters": {JSON-схема}}]}],
+     *  "generationConfig": {"maxOutputTokens": …, "thinkingConfig": {"thinkingLevel": "minimal" | "high"}}}
+     * </pre>
+     * Функцію без параметрів описуємо без поля parameters. temperature не надсилаємо. Якщо модель не приймає systemInstruction —
+     * інструкцію дописуємо на початок першого повідомлення студента (у копії історії).
+     */
+    @Override
+    public ObjectNode buildToolRequest(String system, com.fasterxml.jackson.databind.node.ArrayNode history, java.util.List<ToolSpec> tools,
+                                       int maxTokens, CallOptions options) {
+        ObjectNode body = JSON.createObjectNode();
+        boolean hasSystem = system != null && !system.isBlank();
+        com.fasterxml.jackson.databind.node.ArrayNode contents = history.deepCopy();
+        if (hasSystem && systemInstructionSupported) {
+            body.putObject("systemInstruction").putArray("parts").addObject().put("text", system);
+        } else if (hasSystem && contents.size() > 0) {
+            JsonNode firstPart = contents.get(0).path("parts").path(0);
+            if (firstPart.has("text")) ((ObjectNode) firstPart).put("text", system + "\n\n" + firstPart.path("text").asText());
+        }
+        body.set("contents", contents);
+        com.fasterxml.jackson.databind.node.ArrayNode decls = body.putArray("tools").addObject().putArray("functionDeclarations");
+        for (ToolSpec t : tools) {
+            ObjectNode d = decls.addObject();
+            d.put("name", t.name()).put("description", t.description());
+            if (t.hasParameters()) d.set("parameters", t.parameters());
+        }
+        ObjectNode gen = body.putObject("generationConfig");
+        gen.put("maxOutputTokens", maxTokens);
+        ObjectNode tc = thinkingConfig(options.effort());
+        if (tc != null) gen.set("thinkingConfig", tc);
+        return body;
+    }
+
+    @Override
+    public ToolTurn askWithTools(String system, com.fasterxml.jackson.databind.node.ArrayNode history, java.util.List<ToolSpec> tools,
+                                 int maxTokens, CallOptions options) {
+        long t0 = System.nanoTime();
+        Supplier<JsonNode> call = () -> generate(system, null, () -> buildToolRequest(system, history, tools, maxTokens, options));
+        JsonNode resp;
+        try {
+            resp = call.get();
+        } catch (ApiException e) {
+            boolean offRejected = options.effort() == CallOptions.Effort.MINIMAL && thinkingOffSupported && e.status() == 400
+                    && e.getMessage() != null && e.getMessage().toLowerCase(Locale.ROOT).contains("thinking")
+                    && !e.getMessage().toLowerCase(Locale.ROOT).contains("thought_signature");
+            if (!offRejected) throw e;
+            System.err.println("  [" + config.model() + " не приймає мінімальне міркування — далі «мінімальне» = без thinkingConfig]");
+            thinkingOffSupported = false;
+            resp = call.get();
+        }
+        return parseToolTurn(resp, (System.nanoTime() - t0) / 1_000_000);
+    }
+
+    /**
+     * Розбір відповіді з викликами: усі parts з functionCall (name, args, id — якщо є). modelMessage — увесь candidates[0].content
+     * БЕЗ ЗМІН: саме його (з thoughtSignature) треба покласти в історію, інакше наступний запит отримає 400 (слайд 9).
+     */
+    @Override
+    public ToolTurn parseToolTurn(JsonNode raw, long latencyMs) {
+        LlmResponse r = parse(raw, config.model(), latencyMs);
+        JsonNode content = raw.path("candidates").path(0).path("content");
+        if (!content.isObject()) {
+            ObjectNode empty = JSON.createObjectNode();
+            empty.put("role", "model");
+            empty.putArray("parts");
+            content = empty;
+        }
+        java.util.List<ToolCall> calls = new java.util.ArrayList<>();
+        for (JsonNode part : content.path("parts")) {
+            JsonNode fc = part.path("functionCall");
+            if (!fc.isObject()) continue;
+            JsonNode args = fc.path("args").isObject() ? fc.path("args") : JSON.createObjectNode();
+            calls.add(new ToolCall(fc.hasNonNull("id") ? fc.path("id").asText() : null, fc.path("name").asText(), args));
+        }
+        return new ToolTurn(r, content, java.util.List.copyOf(calls));
+    }
+
+    @Override
+    public ObjectNode userMessage(String text) {
+        ObjectNode m = JSON.createObjectNode();
+        m.put("role", "user");
+        m.putArray("parts").addObject().put("text", text);
+        return m;
+    }
+
+    /** Усі functionResponse одного ходу — в ОДНОМУ повідомленні role user, у тому самому порядку, що й виклики. */
+    @Override
+    public ObjectNode toolResultsMessage(java.util.List<ToolCall> calls, java.util.List<JsonNode> results) {
+        ObjectNode m = JSON.createObjectNode();
+        m.put("role", "user");
+        com.fasterxml.jackson.databind.node.ArrayNode parts = m.putArray("parts");
+        for (int i = 0; i < calls.size(); i++) {
+            ToolCall c = calls.get(i);
+            ObjectNode fr = parts.addObject().putObject("functionResponse");
+            fr.put("name", c.name());
+            JsonNode res = results.get(i);
+            if (res != null && res.isObject()) {
+                fr.set("response", res);
+            } else {
+                fr.putObject("response").set("result", res);
+            }
+            if (c.id() != null) fr.put("id", c.id());
+        }
+        return m;
+    }
+
+    /**
+     * Лише для демонстрації кроку «підпис думки» (LAB5_STRIP_SIGNATURE=1): прибирає thoughtSignature з усіх parts повідомлення —
+     * саме так «акуратний» код губить підпис, і наступний запит отримує 400. Повертає, скільки підписів прибрано.
+     */
+    public static int stripThoughtSignatures(JsonNode message) {
+        int n = 0;
+        for (JsonNode part : message.path("parts")) {
+            if (part.isObject() && part.has("thoughtSignature")) {
+                ((ObjectNode) part).remove("thoughtSignature");
+                n++;
+            }
+        }
+        return n;
+    }
+
     /** Розбір відповіді generateContent. Окремо й без мережі, щоб це можна було протестувати. */
     static LlmResponse parse(JsonNode resp, String requestedModel, long latencyMs) {
         JsonNode candidate = resp.path("candidates").path(0);

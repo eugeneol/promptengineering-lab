@@ -82,6 +82,48 @@ public interface LlmClient extends AutoCloseable {
         return true;
     }
 
+    // ------------------------------------------------------------------ лабораторна 5: виклик функцій (function calling)
+
+    /**
+     * Лабораторна 5. Чи вміє клієнт виклик функцій (Gemini і Claude — так). Історія розмови ({@code history}) зберігається у форматі
+     * самого API: агент дописує туди відповідь моделі без змін ({@link ToolTurn#modelMessage()}), повідомлення студента
+     * ({@link #userMessage}) і результати всіх викликів одного ходу ОДНИМ повідомленням ({@link #toolResultsMessage}).
+     * Реалізації за замовчуванням кидають UnsupportedOperationException — старі (й ваші власні) клієнти компілюються без змін.
+     */
+    default boolean supportsTools() {
+        return false;
+    }
+
+    /** Повідомлення студента у форматі API (Gemini — role user з part text; Claude — role user з content-рядком). */
+    default com.fasterxml.jackson.databind.node.ObjectNode userMessage(String text) {
+        throw new UnsupportedOperationException(provider() + ": виклик функцій не реалізовано (лабораторна 5)");
+    }
+
+    /**
+     * Результати ВСІХ викликів одного ходу — одним повідомленням role user (слайди 9–10): Gemini — parts з functionResponse
+     * (name, response, id якщо був), Claude — блоки tool_result (tool_use_id, content). results.get(i) — результат calls.get(i).
+     */
+    default com.fasterxml.jackson.databind.node.ObjectNode toolResultsMessage(java.util.List<ToolCall> calls, java.util.List<JsonNode> results) {
+        throw new UnsupportedOperationException(provider() + ": виклик функцій не реалізовано (лабораторна 5)");
+    }
+
+    /** Тіло запиту з історією та описами інструментів — і для показу, і як ключ кешу. temperature не надсилається. */
+    default ObjectNode buildToolRequest(String system, com.fasterxml.jackson.databind.node.ArrayNode history, java.util.List<ToolSpec> tools,
+                                        int maxTokens, CallOptions options) {
+        throw new UnsupportedOperationException(provider() + ": виклик функцій не реалізовано (лабораторна 5)");
+    }
+
+    /** Один хід: запит з історією та інструментами → відповідь моделі (текст і/або виклики). */
+    default ToolTurn askWithTools(String system, com.fasterxml.jackson.databind.node.ArrayNode history, java.util.List<ToolSpec> tools,
+                                  int maxTokens, CallOptions options) {
+        throw new UnsupportedOperationException(provider() + ": виклик функцій не реалізовано (лабораторна 5)");
+    }
+
+    /** Розбір сирої відповіді API в хід (для кешу: відповідь зберігається як є і розбирається знову). */
+    default ToolTurn parseToolTurn(JsonNode raw, long latencyMs) {
+        throw new UnsupportedOperationException(provider() + ": виклик функцій не реалізовано (лабораторна 5)");
+    }
+
     @Override
     void close();
 

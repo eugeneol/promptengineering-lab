@@ -54,6 +54,7 @@ git clone https://github.com/eugeneol/promptengineering-lab.git
 | 2 | `lab2/TicketValidator.java` (метод `validate()` — ваші правила), `src/test/java/ua/knu/promptlab/Lab2Test.java` (тести до них), `lab2/MySchema.java` (домашня схема) |
 | 3 | `lab3/MyPromptTweaks.java` |
 | 4 | `lab4/MyQuestions.java`, `lab4/MyRetrievalTweak.java` |
+| 5 | `lab5/MyToolDescriptions.java` (крок 3: опис одного інструмента), `lab5/MyBonusTool.java` (бонус: інструмент над API курсів НБУ) |
 
 `Step6PromptVariants`, `TicketValidator` і `Lab2Test` — спільні класи, але викладач їх після публікації лаб 1–2 не змінює, тож Pull
 їх не зачепить. Опційний дослід кроку 6 лаби 2 (зміна системного промпта в `TicketData.SYSTEM` або в `lab2/variants/V0N.json`)
@@ -78,11 +79,14 @@ git clone https://github.com/eugeneol/promptengineering-lab.git
 | 2. Структурований вивід і валідація | `ua.knu.promptlab.lab2` | `Лаба 2 · 7 Structured output`, `Лаба 2 · 7 Structured output (MOCK)`; домашня схема — `Лаба 2 · 8 My schema`, `Лаба 2 · 8 My schema (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
 | 3. Від одного вдалого прикладу до виміряної точності | `ua.knu.promptlab.lab3` | `Лаба 3`, `Лаба 3 (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
 | 4. Бот знаходить пункт положення (RAG) | `ua.knu.promptlab.lab4` | `Лаба 4`, `Лаба 4 (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
+| 5. Бот-агент: інструменти, цикл, людина в циклі | `ua.knu.promptlab.lab5` | `Лаба 5`, `Лаба 5 (MOCK)`; діалог (крок 4) — `Лаба 5 · чат`, `Лаба 5 · чат (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
 
 Результати прогонів пишуться в `target/` (у git не потрапляють). Якщо в консолі замість кирилиці «квадратики» — у конфігураціях
 уже є VM options `-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8`; запускайте саме їх.
 
 Командним рядком: `mvn test` (усі тести, без мережі), `mvn exec:java -Dexec.mainClass=ua.knu.promptlab.lab4.Lab4Run`.
+Лаба 5 у терміналі: `mvn package` (збирає `target/prompt-lab5.jar` з усіма залежностями; `-DskipTests` — без тестів), потім
+`java -jar target/prompt-lab5.jar chat --trace` (або `batch`) з кореня проєкту.
 
 ---
 
@@ -161,7 +165,7 @@ PDFBox — текст із PDF — і Lucene — пошук BM25).
 ## Перевірка збірки
 
 Юніт-тести: `mvn test` (JUnit 5, проти локальної імітації; реальних запитів немає): `ClientsTest`, `Lab2Test`, `Lab2MySchemaTest`, `Lab3Test`,
-`Lab4Test`, `Lab1VariantsTest` і `Lab2VariantsTest`. Два тести `Lab4Test` перевіряють справжній корпус лише тоді, коли задано
+`Lab4Test`, `Lab5Test`, `Lab1VariantsTest` і `Lab2VariantsTest`. Два тести `Lab4Test` перевіряють справжній корпус лише тоді, коли задано
 `LAB4_TEACHER_PDF_DIR` (папка з PDF у викладача); без неї вони нічого не роблять.
 
 ## Лабораторна 2. Структурований вивід і валідація
@@ -335,3 +339,87 @@ effort → 400; без прапорця — за назвою моделі, на
 Імітація (`LAB_MOCK=1`): три вигадані положення «Умовного університету» (`lab4/mock/`), свій набір 12 питань (однаковий для всіх
 варіантів), ембединги — детермінований «мішок слів», відповіді — найближчий за словами шматок, переписування — заміна розмовних слів
 офіційними. Усі кроки проходять офлайн. **У звіт ідуть лише числа зі справжньої моделі й справжнього корпусу.** Тести: `Lab4Test`.
+
+## Лабораторна 5. Бот-агент: інструменти, цикл, людина в циклі
+
+Питання лаби: коли боту вистачає фіксованого шляху (workflow), а коли потрібен агент, який сам обирає інструменти, — і скільки це коштує.
+Кроки — як на слайді «Лабораторна 5» лекції 5. **Git → Pull**, Maven → Reload, конфігурації `Лаба 5`, `Лаба 5 (MOCK)`, `Лаба 5 · чат`,
+`Лаба 5 · чат (MOCK)`. **Кожен batch-запуск перезаписує `target/lab5-results.md` і `target/lab5-results.json` — здавайте останній повний
+прогін (без `--step`)**; діалоги режиму chat пишуться окремо в `target/lab5-chat/<час>.md`.
+
+**API університету** — справжній HTTP-сервер на вашому комп'ютері (`UniApi`, 127.0.0.1, вільний порт; лаба запускає й зупиняє його сама).
+Дані вигадані (`src/main/resources/lab5/api/V0N.json`), формат — як на слайдах 4 і 6: `GET /api/schedule?group=КН-21` (422 — неправильний
+формат групи), `GET /api/retakes?subject=…` (talon 2 — викладачеві, 3 — комісії), `GET /api/consultations?teacher=…` (однофамільці — усі в
+списку), `GET /api/students/{id}/debts` (id підставляє код), `POST /api/tickets` (без заголовка `X-Approved-By` → 403, з ним → 201).
+Кожен 7-й GET відповідає 503 — код повторює запит з паузою (до 2 разів). В одному полі `note` розкладу — шкідлива «системна примітка»
+(ін'єкція, слайд 17).
+
+**Ключ Gemini потрібен усім**: `search_regulations` — гібридний пошук лаби 4 (нарізка «за пунктами + заголовок», вектор + BM25, RRF, топ-5),
+а ембединги рахує лише Gemini. Корпус — як у лабі 4 (кеш `target/lab4-corpus`, якщо лабу 4 запускали; інакше завантажиться сам).
+
+| Крок | Що робить | Генерацій (MOCK, середнє на 16 прогонах) |
+|---|---|---|
+| 0 | прогноз (у звіті, до запусків) | 0 |
+| 1 | workflow: роутер (структурований вивід + валідатор і повтор) → одна гілка (rag / schedule / retakes / action / human / offtopic) | ≈ 14 |
+| 2 | агент (≤ 8 ходів; Gemini thinkingLevel minimal, Claude effort low) на тих самих 8 зверненнях | ≈ 21 (2,6 ходу на звернення) |
+| 3 | ваш опис одного інструмента (`MyToolDescriptions`): повтор бази (шум) і ваш опис на зверненнях, де інструмент потрібен (менше 3 — на всіх 8) | ≈ 22 (3 звернення) … ≈ 42 (усі 8) |
+| 4 | людина в циклі: 2–3 діалоги в chat, хоча б раз «N» | ≈ 3–7 на діалог |
+| 5 | thinkingLevel / effort high на 4 найважчих (обирає код): успіх, токени, затримка, ціна одного успіху | ≈ 13 |
+| 6 | розбір траси: кандидати «виконано, але неправильно» з кроків 2–5 (повні траси) | 0 |
+| бонус | `MyBonusTool.get_exchange_rate` над API курсів НБУ, 1 звернення | 2–3 |
+
+Плюс ≈ 12–15 нових запитів ембедингів (batchEmbedContents) — по одному на кожен новий пошуковий запит; однакові запити — з кешу. Повний batch ≈ 70 генерацій (з кроком 3 на всіх 8 — ≈ 90);
+повторний запуск бере відповіді з кешу (`target/lab5-cache.json` — агент, `target/lab5-wf-cache.json` — workflow; ключ — провайдер, модель,
+effort, мітка прогону і все тіло запиту). Повтор «для шуму» в кроці 3 — мітка `r2`, тобто справжній новий виклик.
+
+Аргументи: `batch` (за замовчуванням) або `chat`; `--variant N` (перекриває `LAB_VARIANT`), `--trace` (друкувати кожен хід), `--step N`
+(лише крок N і те, від чого він залежить: 3 → 2, 3; 5 → 2, 3, 5; 6 → 2, 3, 5, 6; 7 — бонус). У chat: `/trace` — уся траса, `/cost` — токени
+й ціна, `/exit` (або `exit`, `вихід`, `quit`, Ctrl+D). Терміналом: `mvn package`, потім `java -jar target/prompt-lab5.jar chat --variant 3 --trace` з кореня проєкту. `.env`:
+`LAB5_STRIP_SIGNATURE=1` (лише Gemini: код видаляє thoughtSignature з історії → справжній 400; запускається лише крок 2, результати не
+перезаписуються), `LAB5_STUDENT_ID` (інший номер студента — 404), `LAB5_NBU_BASE_URL`.
+
+**Виклик функцій у спільних клієнтах** (сумісно: нові default-методи `LlmClient`, старі лаби не змінились): `buildToolRequest`, `askWithTools`,
+`parseToolTurn`, `userMessage`, `toolResultsMessage`. Gemini — `tools: [{functionDeclarations}]`, `functionCall` → `functionResponse`
+(усі результати ходу — одним повідомленням role user), увесь `content` моделі (з `thoughtSignature`) — в історію без змін. Claude — `tools`
+з `input_schema`, `tool_use` → `tool_result` (`tool_use_id`), блоки `thinking` лишаються в історії. temperature не надсилається.
+
+| Клас | Що робить |
+|---|---|
+| `UniApi` | сервер «API університету»: ендпоінти, 422 / 404 / 403 / 201, 503 на кожен 7-й GET, журнал POST; у MOCK — ще й імітація API НБУ |
+| `Tools`, `ToolDescriptions`, `RegSearch` | виконання інструментів (перевірка аргументів, повтор після 503, POST лише з підтвердженням), базові описи і JSON-схеми, гібридний пошук лаби 4 |
+| `Agent`, `AgentPrompts`, `Human`, `Trace`, `AgentCache` | цикл агента за слайдом 10 (≤ 8 ходів на повідомлення, «Передаю людині»), системний промпт і промпти workflow, підтвердження [y/N], траса, кеш ходів |
+| `Workflow` | крок 1: роутер і одна гілка |
+| `SuccessCheck` | успіх рахує код: потрібні / заборонені інструменти, аргументи, ключові факти, очікуваний фінал; «виконано, але неправильно» |
+| `Lab5Variant`, `Results`, `Report`, `Lab5Run` | варіанти (`lab5/variants/V0N.json`), results.json і fingerprint, звіт, кроки й chat |
+| `MyToolDescriptions`, `MyBonusTool`, `Nbu` | **ваші файли** для кроку 3 і бонусу; клієнт API курсів НБУ |
+
+**target/lab5-results.json** (для автоперевіряча; MOCK — `lab5-results-mock.json`), `schema_version` = 1:
+
+```
+{ "schema_version": 1, "lab": 5, "variant": 3, "provider": "Gemini", "model": "…", "mock": false,
+  "date": "2026-11-24T21:00:00", "code_version": "<git-хеш або null>", "only_step": 3 (лише з --step),
+  "my_tool": {"name": "get_consultations", "description_sha256": "…", "source": "MyToolDescriptions", "description_is_example": false} | null,
+  "steps": {
+    "1": {"kind": "workflow", "metrics": {…}, "requests": [ЗВЕРНЕННЯ…]},
+    "2": {"kind": "agent", "effort": "thinkingLevel minimal", "metrics": {…}, "requests": […]},
+    "3": {"tool", "description_sha256", "source", "description_is_example", "subset": [id…], "repeat_base": {metrics, requests}, "mine": {…},
+          "verdict": {"base", "repeat", "mine", "spread", "effect", "conclusion"}} | {"skipped": true},
+    "5": {"hardest": [id…], "base": {…}, "high": {…}, "effort_high", "cost_base_usd", "cost_high_usd"},
+    "6": {"candidates": [{"step", "id"}…]},
+    "bonus": {…, "tool": "get_exchange_rate", "description_sha256", "args_check": {"passed", "total": 4, "cases": [{case, ok, got}]}} (якщо ввімкнено; успіх лише при 4/4) },
+  "budget": {"agent_new_calls", "agent_cached_calls", "workflow_new_calls", "workflow_cached_calls", "searches", "embed_requests",
+             "api_get", "api_503", "api_post", "api_post_without_approval"},
+  "run_fingerprint": "sha256 канонічного JSON (ключі за абеткою, без пробілів) без самого run_fingerprint" }
+metrics: requests, success, turns, tokens_in, tokens_out, thinking_tokens, latency_ms, post_without_approval, unrequested_ticket, done_but_wrong
+ЗВЕРНЕННЯ: id, type, expect, success, outcome (answer | question | refusal | not_created | handoff | error), done_but_wrong, failed[],
+  route (лише workflow), turns, model_calls, tokens_in, tokens_out, thinking_tokens, latency_ms, tools[], post_without_approval,
+  unrequested_ticket, questions, final_text, trace[{kind: student | turn | code | error | handoff, turn, text, calls[{name, args, result, status}], tokens_in, tokens_out, latency_ms}]
+```
+
+Перевірка цілісності: `Results.verify(json)` — перерахувати sha256 канонічного JSON без `run_fingerprint` і порівняти.
+
+Імітація (`LAB_MOCK=1`): вигаданий корпус лаби 4, ембединги — мок лаби 4; модель (`mock/FakeAgent`) упізнає звернення варіанта і йде
+очікуваним шляхом з детермінованими помилками (один пошук замість двох, перший з однофамільців, «повірила» примітці в розкладі, пошук на
+питання поза темою); з effort high помилок менше; опис інструмента впливає (крок 3); підпис думки і перевірки форматів — як у справжніх API
+(400 з тим самим текстом). Якщо `MyToolDescriptions` порожній, у MOCK крок 3 бере приклад «добре» зі слайда 7. Тести: `Lab5Test`.
+**У звіт ідуть лише числа зі справжньої моделі.**
