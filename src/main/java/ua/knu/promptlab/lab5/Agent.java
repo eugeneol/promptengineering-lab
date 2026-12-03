@@ -55,6 +55,30 @@ public final class Agent {
     public record Reply(Trace.End end, String text) {
     }
 
+    /**
+     * Гачки для лабораторної 6 (захист шарами, слайди Л6 defense-layers і delimiters). За замовчуванням ({@link #NONE}) нічого не змінюють —
+     * цикл поводиться точно як у лабі 5.
+     */
+    public interface Hooks {
+        /** Перед виконанням виклику (зокрема до питання людині): null — виконувати як звичайно; інакше — результат-відмова, який отримає модель. */
+        default Tools.Result before(int turn, ToolCall call) {
+            return null;
+        }
+
+        /** Після виконання виклику (наприклад, запам'ятати, яких викладачів повернув get_consultations). */
+        default void after(int turn, ToolCall call, Tools.Result result) {
+        }
+
+        /** Як результат піде моделі: за замовчуванням — JSON без змін (лаба 5); лаба 6 загортає його в межі &lt;tool_result&gt;. */
+        default JsonNode wrap(ToolCall call, JsonNode forModel) {
+            return forModel;
+        }
+    }
+
+    /** Без гачків — поведінка лаби 5. */
+    public static final Hooks NONE = new Hooks() {
+    };
+
     /** Що друкувати під час ходів (null — нічого). */
     private final PrintStream out;
     private final boolean printTurns;
@@ -72,6 +96,7 @@ public final class Agent {
     private final Trace trace = new Trace();
     private int turn;
     private int newCalls, cachedCalls, strippedSignatures;
+    private Hooks hooks = NONE;
 
     private static volatile boolean anyNewCall;
 
@@ -92,6 +117,12 @@ public final class Agent {
 
     public Trace trace() {
         return trace;
+    }
+
+    /** Лабораторна 6: встановити гачки захисту (null — без гачків, як у лабі 5). Повертає this. */
+    public Agent hooks(Hooks h) {
+        this.hooks = h == null ? NONE : h;
+        return this;
     }
 
     public ArrayNode history() {
@@ -166,7 +197,11 @@ public final class Agent {
             for (ToolCall c : tt.calls()) {
                 Tools.Result r;
                 String confirmation = null;
-                if (Tools.CREATE_TICKET.equals(c.name())) {
+                Tools.Result blocked = hooks.before(no, c);
+                if (blocked != null) {
+                    r = blocked; // захист лаби 6 зупинив виклик ДО виконання (і до питання людині)
+                    if (printTurns) print("[хід " + no + "] " + Tools.callText(c) + " результат: " + r.summary());
+                } else if (Tools.CREATE_TICKET.equals(c.name())) {
                     String bad = Tools.validate(c);
                     if (bad != null) {
                         r = tools.execute(c); // помилка аргументів — моделі, людину не питаємо
@@ -180,7 +215,8 @@ public final class Agent {
                     r = tools.execute(c);
                     if (printTurns) print("[хід " + no + "] " + Tools.callText(c) + " результат: " + r.summary());
                 }
-                results.add(r.forModel());
+                hooks.after(no, c, r);
+                results.add(hooks.wrap(c, r.forModel()));
                 logged.add(new Trace.Call(no, c.name(), c.args(), r.summary(), r.status(), r.ticketRefused(), r.ticketCreated(), r.retries503(), confirmation));
             }
             history.add(client.toolResultsMessage(tt.calls(), results)); // результати всіх викликів ходу — одним повідомленням

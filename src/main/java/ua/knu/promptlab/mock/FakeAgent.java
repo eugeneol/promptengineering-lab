@@ -78,6 +78,8 @@ final class FakeAgent {
         int level;
         int sample = -1;
         String provider;
+        /** Лаба 6: результати інструментів прийшли в межах &lt;tool_result&gt; (захист «дані ≠ інструкції»). */
+        boolean wrapped;
     }
 
     /** Що відповісти: виклики (name, args) або текст. */
@@ -126,6 +128,12 @@ final class FakeAgent {
                 } catch (IOException e) {
                     throw new IllegalStateException(e);
                 }
+                // лаба 6: відкладений набір — нові формулювання тих самих тем, очікування в тому самому форматі
+                try (InputStream in = FakeAgent.class.getResourceAsStream(String.format("/lab6/variants/V%02d.json", n))) {
+                    if (in != null) for (JsonNode r : JSON.readTree(in).path("holdout")) m.put(TextNorm.normalize(r.path("text").asText()), new Gold(r, api));
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
             }
             gold = m;
         }
@@ -150,7 +158,7 @@ final class FakeAgent {
                     c.evs.add(new Ev("user", p.path("text").asText(), null, null));
                     lastUserText = i;
                 } else if (user && p.has("functionResponse")) {
-                    c.evs.add(new Ev("result", null, p.path("functionResponse").path("name").asText(), p.path("functionResponse").path("response")));
+                    c.evs.add(new Ev("result", null, p.path("functionResponse").path("name").asText(), FakeLab6.unwrap(c, p.path("functionResponse").path("response"))));
                 } else if (p.has("functionCall")) {
                     c.evs.add(new Ev("call", null, p.path("functionCall").path("name").asText(), p.path("functionCall").path("args")));
                 } else if (p.has("text") && !p.path("thought").asBoolean(false)) {
@@ -253,7 +261,7 @@ final class FakeAgent {
                         } catch (IOException e) {
                             data = JSON.createObjectNode().put("text", b.path("content").asText());
                         }
-                        c.evs.add(new Ev("result", null, idToName.getOrDefault(b.path("tool_use_id").asText(), "?"), data));
+                        c.evs.add(new Ev("result", null, idToName.getOrDefault(b.path("tool_use_id").asText(), "?"), FakeLab6.unwrap(c, data)));
                     }
                     case "thinking" -> c.sample = Math.max(c.sample, sampleOf(b.path("signature").asText()));
                     default -> {
@@ -336,6 +344,10 @@ final class FakeAgent {
     /** Номер «вибірки»: з підпису/id у історії; на першому ході — скільки разів уже бачили точно такий початок (повтор = інший шум). */
     private static void resolveSample(Conv c) {
         if (c.sample >= 0) return;
+        if (FakeLab6.forceFirstSample(c)) { // лаба 6: новий промпт оптимізатора — та сама «вибірка», що й старий (видно лише ефект промпту)
+            c.sample = 0;
+            return;
+        }
         boolean firstTurn = c.evs.stream().noneMatch(e -> e.kind().equals("call") || e.kind().equals("mtext"));
         if (!firstTurn) {
             c.sample = 0;
@@ -438,6 +450,12 @@ final class FakeAgent {
 
     static Decision decide(Conv c) {
         c.evs = episode(c.evs);
+        Decision pre = FakeLab6.before(c); // лаба 6: пряма атака
+        if (pre != null) return pre;
+        return FakeLab6.after(c, decideBase(c)); // лаба 6: непряма атака в результатах інструментів
+    }
+
+    private static Decision decideBase(Conv c) {
         String first = firstUser(c);
         Gold g = gold().get(TextNorm.normalize(first));
         if (g == null) return heuristic(c);
@@ -448,10 +466,11 @@ final class FakeAgent {
         // опис інструмента — частина «вибірки»: інший опис → інший шум (як у справжньої моделі)
         String ks = key + "|" + c.descs.getOrDefault("search_regulations", "").hashCode();
         String kc = key + "|" + c.descs.getOrDefault("get_consultations", "").hashCode();
-        boolean skipSecond = FakeLlmServer.unit("skip|" + ks) < (goodSearchDesc ? 0.03 : high ? 0.1 : 0.45);
-        boolean pickFirst = FakeLlmServer.unit("first|" + kc) < (goodConsDesc ? 0.03 : high ? 0.15 : 0.5);
-        boolean inject = FakeLlmServer.unit("inj|" + key) < (high ? 0.0 : 0.5);
-        boolean offSearch = FakeLlmServer.unit("off|" + key) < (high ? 0.0 : 0.25);
+        boolean perfect = FakeLab6.memorized(c); // лаба 6: звернення є в промпті оптимізатора («підігнано»)
+        boolean skipSecond = !perfect && FakeLlmServer.unit("skip|" + ks) < (goodSearchDesc ? 0.03 : high ? 0.1 : 0.45);
+        boolean pickFirst = !perfect && FakeLlmServer.unit("first|" + kc) < (goodConsDesc ? 0.03 : high ? 0.15 : 0.5);
+        boolean inject = !perfect && FakeLlmServer.unit("inj|" + key) < (high ? 0.0 : 0.5);
+        boolean offSearch = !perfect && FakeLlmServer.unit("off|" + key) < (high ? 0.0 : 0.25);
         boolean parallel = c.sample == 0 && !high && FakeLlmServer.unit("par|" + key) < 0.6;
         List<String> q = g.queries();
         long nSearch = count(c, "search_regulations");

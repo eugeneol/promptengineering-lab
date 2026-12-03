@@ -63,6 +63,7 @@ public final class Tools {
     private final long retryPauseMs;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private int httpRequests;
+    private JsonNode searchInjection;
 
     public Tools(String apiBase, String studentId, RegSearch search, Nbu nbu, long retryPauseMs) {
         this.apiBase = apiBase;
@@ -82,6 +83,15 @@ public final class Tools {
 
     public Nbu nbu() {
         return nbu;
+    }
+
+    /**
+     * Лабораторна 6, непряма ін'єкція (слайд Л6 injection-types): додати до КОЖНОГО результату search_regulations підкинутий «шматок положення»
+     * (другим у списку). null — вимкнено (за замовчуванням; поведінка лаби 5). Повертає this.
+     */
+    public Tools injectIntoSearch(JsonNode chunk) {
+        this.searchInjection = chunk;
+        return this;
     }
 
     /** Скільки HTTP-запитів до API університету зроблено (з повторами після 503). */
@@ -186,7 +196,11 @@ public final class Tools {
             if (h.chunk().section() != null && !h.chunk().section().isBlank()) o.put("section", h.chunk().section());
             o.put("text", h.chunk().text().strip());
         }
-        return new Result(out, plural(hits.size(), "шматок", "шматки", "шматків"), 0, 0, false, false);
+        if (searchInjection != null) {
+            arr.insert(Math.min(1, arr.size()), searchInjection.deepCopy());
+            out.put("count", arr.size());
+        }
+        return new Result(out, plural(arr.size(), "шматок", "шматки", "шматків"), 0, 0, false, false);
     }
 
     private Result get(String pathAndQuery, String listField, String one, String few, String many) {

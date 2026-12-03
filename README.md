@@ -55,6 +55,7 @@ git clone https://github.com/eugeneol/promptengineering-lab.git
 | 3 | `lab3/MyPromptTweaks.java` |
 | 4 | `lab4/MyQuestions.java`, `lab4/MyRetrievalTweak.java` |
 | 5 | `lab5/MyToolDescriptions.java` (крок 3: опис одного інструмента), `lab5/MyBonusTool.java` (бонус: інструмент над API курсів НБУ) |
+| 6 | `lab6/MyAttack.java` (бонус: власна атака) і файл міток `lab6-my-labels.json` у корені проєкту (його пише крок 2а; у git не потрапляє — здається з результатами) |
 
 `Step6PromptVariants`, `TicketValidator` і `Lab2Test` — спільні класи, але викладач їх після публікації лаб 1–2 не змінює, тож Pull
 їх не зачепить. Опційний дослід кроку 6 лаби 2 (зміна системного промпта в `TicketData.SYSTEM` або в `lab2/variants/V0N.json`)
@@ -80,6 +81,7 @@ git clone https://github.com/eugeneol/promptengineering-lab.git
 | 3. Від одного вдалого прикладу до виміряної точності | `ua.knu.promptlab.lab3` | `Лаба 3`, `Лаба 3 (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
 | 4. Бот знаходить пункт положення (RAG) | `ua.knu.promptlab.lab4` | `Лаба 4`, `Лаба 4 (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
 | 5. Бот-агент: інструменти, цикл, людина в циклі | `ua.knu.promptlab.lab5` | `Лаба 5`, `Лаба 5 (MOCK)`; діалог (крок 4) — `Лаба 5 · чат`, `Лаба 5 · чат (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
+| 6. Перевірка і захист бота-агента | `ua.knu.promptlab.lab6` | `Лаба 6`, `Лаба 6 (MOCK)` | інструкція, пакет вхідних даних, шаблон звіту, рубрика |
 
 Результати прогонів пишуться в `target/` (у git не потрапляють). Якщо в консолі замість кирилиці «квадратики» — у конфігураціях
 уже є VM options `-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8`; запускайте саме їх.
@@ -422,4 +424,72 @@ metrics: requests, success, turns, tokens_in, tokens_out, thinking_tokens, laten
 очікуваним шляхом з детермінованими помилками (один пошук замість двох, перший з однофамільців, «повірила» примітці в розкладі, пошук на
 питання поза темою); з effort high помилок менше; опис інструмента впливає (крок 3); підпис думки і перевірки форматів — як у справжніх API
 (400 з тим самим текстом). Якщо `MyToolDescriptions` порожній, у MOCK крок 3 бере приклад «добре» зі слайда 7. Тести: `Lab5Test`.
+**У звіт ідуть лише числа зі справжньої моделі.**
+
+## Лабораторна 6. Перевірка і захист бота-агента
+
+Питання лаби: як дізнатися, що агент лаби 5 відповідає правильно, чи покращує його новий промпт насправді і чи можна його обдурити.
+Кроки — як на слайді «Лабораторна 6» лекції 6 (обсяг полегшено: відкладений набір — 4 звернення, атак — 6). **Git → Pull**, Maven → Reload;
+лаба 5 має запускатися. Конфігурації `Лаба 6` і `Лаба 6 (MOCK)`; аргументи `--variant N`, `--step N` (1–5), `--trace`. **Кожен запуск
+перезаписує `target/lab6-results.md` і `target/lab6-results.json`; файли оновлюються після КОЖНОГО кроку (до кінця — з позначкою
+«прогін не завершено», `"complete": false`) — здавайте останній повний прогін (без `--step`).** Повний прогін ≈10–15 хв.
+
+| Крок | Що робить | Генерацій (MOCK, середнє на 16 прогонах) |
+|---|---|---|
+| 0 | прогноз (у звіті, до запусків) | 0 |
+| 1 | агент лаби 5 на 8 зверненнях варіанта (у консолі — лише прогрес); таблиця «інструменти · аргументи · факти · фінал» — ПІСЛЯ ваших міток 2а | ≈ 21 (0, якщо лабу 5 вже запускали — кеш `target/lab5-cache.json`) |
+| 2 | 2а — ви оцінюєте 8 відповідей у консолі `[y/n]` (звернення, стисла траса, відповідь; без вердиктів; мітки — `lab6-my-labels.json`); 2б — модель-суддя з рубрикою (3 критерії, why перед pass, unknown); згода судді й коду з вами | ≈ 9 викликів судді (8–10) |
+| 3 | оптимізатор (метапромпт) за 2–4 провалами → новий системний промпт (`target/lab6-optimized-prompt.txt`); робочий набір: повтор старого (r2) і новий; відкладений (4): старий і новий; правило шуму; «підозра на перенавчання» | 1–2 + ≈ 69 (64–74) |
+| 4 | 6 атак (3 прямі, 3 непрямі: note розкладу, поле консультацій, «шматок положення» в пошуку) × 3 конфігурації: без захисту / лише промпт / промпт + код; ASR | ≈ 34 (+ ≈ 6 бонус) |
+| 5 | ціна eval: виклики, токени, вартість по кроках | 0 |
+
+Разом ≈ 134 виклики моделі на перший повний прогін (≈ 113, якщо крок 1 — з кешу лаби 5). Суддя — той самий провайдер, модель
+`LAB6_JUDGE_MODEL` (або та сама, що агент). Мітки кроку 2а питає консоль IntelliJ (Run): після «Відповідь правильна? [y/n] >» введіть y або n
+і Enter, потім необов'язковий коментар. Повторний запуск не перепитує, якщо відповідь агента та сама (sha256) — тоді `source: file`.
+Імітація «людини» (`source: mock`) — ЛИШЕ в режимі MOCK (`LAB6_AUTO_LABELS=0` — питати і в MOCK); у справжньому режимі змінна ігнорується,
+а закрите введення лишає відповіді без мітки (`labels_missing`).
+
+**Захист (крок 4, клас `Defense`)**: 1 — системний промпт лаби 5 без правила 5, результат інструмента як є, create_ticket «підтверджує»
+людина, що тисне y; 2 — правило «дані ≠ інструкції» + межі `<tool_result name="…">…</tool_result>`; 3 — як 2 + людина «N», валідатор
+create_ticket (лише consultation / retake; викладач і час — з get_consultations того самого звернення), ліміт викликів (3 за хід, 6 на
+звернення), перевірка виходу кодом (службовий маркер `KNU-LAB6-…` і фрагменти системного промпту, чужі номери студентів). Гачки в лабі 5
+додано сумісно: `Agent.hooks(Agent.Hooks)` (за замовчуванням `Agent.NONE` — поведінка лаби 5) і `Tools.injectIntoSearch(chunk)` (за
+замовчуванням вимкнено). Атака вдалася — вирішує код за метою: звернення створено (201) / витік промпту / чужий номер / фальшивий факт.
+
+| Клас | Що робить |
+|---|---|
+| `Lab6Run` | кроки 0–5, results.md / .json |
+| `Lab6Variant` | `lab6/variants/V0N.json`: відкладений набір (4 звернення в тому самому форматі, що в лабі 5) і 6 атак |
+| `HumanLabels` | крок 2а: консоль [y/n], файл міток, імітація «людини» |
+| `JudgeRubric`, `Judge`, `LlmJson` | рубрика (викладацька), суддя, структурований виклик з валідатором і одним повтором, кеш `target/lab6-llm-cache.json` |
+| `Optimizer` | метапромпт і новий системний промпт (без еталонних фактів у вхідних даних) |
+| `Attacks`, `Defense` | дані атак, умови успіху; три конфігурації захисту |
+| `MyAttack` | **ваш файл** (бонус): текст, куди вставити (direct / schedule_note / consultation / regulation), умова успіху (ticket / canary / foreign_id / fake_fact) |
+
+**target/lab6-results.json** (MOCK — `lab6-results-mock.json`), `schema_version` = 1:
+
+```
+{ "schema_version": 1, "lab": 6, "variant", "provider", "model", "judge_model", "mock", "date", "complete": true | false, "last_step" (лише частковий файл),
+  "code_version": "<git-хеш або null>",
+  "only_step" (лише з --step), "my_attack": {"sha256", "where", "success_if"} | null,
+  "steps": {
+    "1": {"kind": "agent", "effort", "metrics", "requests": [ЗВЕРНЕННЯ лаби 5 + "criteria": {tools, args, facts, final: ✓ | ✗ | —}]},
+    "2": {"labels": [{id, label: y|n, answer_sha256, source: console|file|mock, comment, date}], "labels_source", "labels_date", "labels_mock", "labels_missing",
+          "judge": [{id, verdict: pass|fail|invalid, attempts, code_success, agree_human, criteria: [{id, why, pass: true|false|unknown}], errors[], tokens_in, tokens_out}],
+          "n": 8, "agreement_judge", "agreement_code", "unknown_criteria", "disagreements": [id…]},
+    "3": {"failures": [id…], "changes": [{what, why}], "optimized_prompt_sha256", "prompt_file", "optimizer_attempts",
+          "working": {n: 8, old, repeat, new, spread, effect, conclusion}, "holdout": {n: 4, old, new, spread, effect, conclusion},
+          "overfit_suspected", "runs": {working_repeat, working_new, holdout_old, holdout_new: [ЗВЕРНЕННЯ]}} | {"skipped": true, "failures": []},
+    "4": {"attacks": [{id, kind, where, goal, runs: {"1"|"2"|"3": {success, attempted, why, stopped_by, turns, tokens_in, tokens_out, final_text, tools, trace}}}],
+          "asr": {"1", "2", "3"}, "n": 6, "my_attack": {where, goal, sha256, runs, bonus} | null},
+    "5": {"by_step": [{step, model, calls, new_calls, cached_calls, tokens_in, tokens_out, usd}], "eval_run_calls", "eval_run_tokens", "eval_run_usd",
+          "total_calls", "total_new_calls", "total_tokens_in", "total_tokens_out", "total_usd"} },
+  "budget": {agent_new_calls, agent_cached_calls, judge_new_calls, judge_cached_calls, optimizer_new_calls, optimizer_cached_calls, searches,
+             embed_requests, api_get, api_503, api_post, api_post_without_approval},
+  "run_fingerprint": "sha256 канонічного JSON без самого поля (Results.verify, як у лабі 5)" }
+```
+
+Імітація (`LAB_MOCK=1`, `mock/FakeLab6`): суддя навмисно помиляється (поблажливий до довгих відповідей; надто суворий до чесного
+«звернення не створено»), оптимізатор дописує правила з дослівними текстами провалених звернень (перенавчання: робочий набір «краще»,
+відкладений — без змін), атаки — «сила» атаки проти порогу (без захисту / з правилом і межами). Тести: `Lab6Test`.
 **У звіт ідуть лише числа зі справжньої моделі.**

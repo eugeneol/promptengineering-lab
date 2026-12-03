@@ -192,7 +192,8 @@ public final class FakeLlmServer {
                 }
             }
             JsonNode schema = req.path("output_config").path("format").path("schema");
-            Lab3Reply lab3 = structured && FakeAgent.isLab5(schema) ? FakeAgent.structured(user, schema, level)
+            Lab3Reply lab3 = structured && FakeLab6.isLab6(schema) ? FakeLab6.structured(system, user, schema, level)
+                    : structured && FakeAgent.isLab5(schema) ? FakeAgent.structured(user, schema, level)
                     : structured && isLab3(schema)
                     ? lab3(model, "Claude", system, user, schema.path("properties").has("reasoning"), level, req.toString())
                     : structured && FakeLab4.isLab4(schema) ? lab4(user, schema, level) : null;
@@ -304,7 +305,8 @@ public final class FakeLlmServer {
             JsonNode tc = gen.path("thinkingConfig");
             // без thinkingConfig — як у Flash-Lite за замовчуванням: мінімальне міркування
             int level = tc.has("thinkingLevel") ? levelOf(tc.path("thinkingLevel").asText("")) : budgetLevel(tc.path("thinkingBudget").asInt(0));
-            Lab3Reply lab3 = structured && FakeAgent.isLab5(schema) ? FakeAgent.structured(user, schema, level)
+            Lab3Reply lab3 = structured && FakeLab6.isLab6(schema) ? FakeLab6.structured(system, user, schema, level)
+                    : structured && FakeAgent.isLab5(schema) ? FakeAgent.structured(user, schema, level)
                     : structured && isLab3(schema)
                     ? lab3(model, "Gemini", system, user, schema.path("properties").has("reasoning"), level, model + req)
                     : structured && FakeLab4.isLab4(schema) ? lab4(user, schema, level) : null;
